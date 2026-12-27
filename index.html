@@ -3771,21 +3771,34 @@ function toast(msg) {
   clearTimeout(el._t);
   el._t = setTimeout(function () { el.classList.remove('on'); }, 1900);
 }
-let VOICE = null;
-function pickVoice() {
-  try {
-    const vs = window.speechSynthesis ? window.speechSynthesis.getVoices() : [];
-    if (!vs || !vs.length) return null;
-    let fallback = null;
-    for (let i = 0; i < vs.length; i++) {
-      const v = vs[i];
-      if (!/^en/i.test(v.lang || '')) continue;
-      if (!fallback) fallback = v;
-      if (/en-GB/i.test(v.lang)) return v;
-      if (/en-US/i.test(v.lang)) fallback = v;
-    }
-    return fallback;
-  } catch (e) { return null; }
+/* 语音选择：英文 / 中文 / 默认三档；voices 可能异步加载，每次朗读前懒刷新 */
+let EN_V = null, ZH_V = null, DEF_V = null;
+function refreshVoices() {
+  let vs = [];
+  try { vs = window.speechSynthesis ? window.speechSynthesis.getVoices() : []; } catch (e) { vs = []; }
+  EN_V = ZH_V = DEF_V = null;
+  if (!vs || !vs.length) return;
+  DEF_V = vs.find(function (v) { return v.default; }) || vs[0];
+  for (let i = 0; i < vs.length; i++) {
+    const v = vs[i];
+    if (/^zh/i.test(v.lang || '')) { if (!ZH_V) ZH_V = v; }
+    else if (/^en/i.test(v.lang || '')) { if (!EN_V) EN_V = v; }
+  }
+  /* 缺英文/中文语音时回退默认语音，避免该语种完全静默 */
+  if (!EN_V) EN_V = DEF_V;
+  if (!ZH_V) ZH_V = DEF_V;
+}
+function applyVoice(u, lang) {
+  const v = lang === 'zh' ? ZH_V : EN_V;
+  if (v) { u.voice = v; u.lang = v.lang; }
+  else { u.lang = lang === 'zh' ? 'zh-CN' : 'en-US'; }
+}
+/* Chrome 已知竞态：cancel 后同步 speak 会被丢弃，需在下一帧再入队 */
+function speakNow(u) {
+  const tts = window.speechSynthesis;
+  const enqueue = function () { tts.resume(); tts.speak(u); };
+  if (tts.speaking || tts.pending) { tts.cancel(); setTimeout(enqueue, 60); }
+  else { enqueue(); }
 }
 function canSpeak() {
   return typeof window.speechSynthesis !== 'undefined' && typeof window.SpeechSynthesisUtterance !== 'undefined';
@@ -3803,18 +3816,15 @@ function say(text) {
   if (!canSpeak()) { toast('这个浏览器不支持朗读，请用 Safari 或 Chrome 打开'); return; }
   const tts = window.speechSynthesis;
   try {
-    if (!VOICE) VOICE = pickVoice();
+    refreshVoices();
     const u = new SpeechSynthesisUtterance(t);
-    u.lang = (VOICE && VOICE.lang) || 'en-US';
-    if (VOICE) u.voice = VOICE;
+    applyVoice(u, 'en');
     u.rate = 0.85; u.pitch = 1; u.volume = 1;
     u.onerror = function (e) {
       if (e && (e.error === 'interrupted' || e.error === 'canceled')) return;
-      toast('朗读失败：检查音量，或在系统里下载英文语音');
+      toast('朗读失败：检查音量，或在系统里下载语音');
     };
-    if (tts.speaking || tts.pending) tts.cancel();
-    tts.resume();
-    tts.speak(u);
+    speakNow(u);
   } catch (e) { toast('朗读失败，换 Safari 或 Chrome 试试'); }
 }
 let chainTimer = null;
@@ -3854,6 +3864,7 @@ function playKick() {
 function speakChain(parts, onDone, onPart) {
   if (!ST.set.say || !parts.length) { if (onDone) onDone(); return; }
   speakStop();
+  refreshVoices();
   let i = 0;
   const bridge = window.AndroidTTS && typeof window.AndroidTTS.speak === 'function';
   const web = canSpeak();
@@ -3869,13 +3880,12 @@ function speakChain(parts, onDone, onPart) {
     } else if (web) {
       const tts = window.speechSynthesis;
       const u = new SpeechSynthesisUtterance(String(p.text));
-      u.lang = p.lang === 'zh' ? 'zh-CN' : ((VOICE && VOICE.lang) || 'en-US');
-      if (p.lang !== 'zh' && VOICE) u.voice = VOICE;
+      applyVoice(u, p.lang === 'zh' ? 'zh' : 'en');
       u.rate = 0.85; u.pitch = 1; u.volume = 1;
       let done = false;
       const finish = function () { if (done) return; done = true; next(); };
       u.onend = finish; u.onerror = finish;
-      tts.cancel(); tts.resume(); tts.speak(u);
+      speakNow(u);
       chainTimer = setTimeout(finish, (p.ms || 2000) + 1500);
     } else {
       chainTimer = setTimeout(next, p.ms || 1200);
@@ -3884,8 +3894,8 @@ function speakChain(parts, onDone, onPart) {
   next();
 }
 if (window.speechSynthesis) {
-  VOICE = pickVoice();
-  window.speechSynthesis.onvoiceschanged = function () { VOICE = pickVoice(); };
+  refreshVoices();
+  window.speechSynthesis.onvoiceschanged = refreshVoices;
 }
 
 /* ---------- 出题 ---------- */
