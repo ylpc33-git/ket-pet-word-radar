@@ -5201,7 +5201,12 @@ function openSheet(id, reveal) {
       '<button class="mid" data-act="sheetmark" data-id="' + id + '" data-v="2">有点印象</button>' +
       '<button class="no" data-act="sheetmark" data-id="' + id + '" data-v="1">不认识</button>' +
     '</div></div>';
-  if (ST.set.say && !hideEn) say(w.w);
+  if (ST.set.say && !hideEn) {
+    const ex = wordEx(w);
+    const parts = [{ text: w.w, lang: 'en', ms: 1500 }];
+    if (ex) parts.push({ text: ex, lang: 'en', ms: 2400 });
+    speakChain(parts);
+  }
 }
 function closeSheet() {
   const el = document.getElementById('sheet');
