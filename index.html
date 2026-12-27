@@ -4014,7 +4014,7 @@ function makeGame(mode) {
     sess.answering = false;
     sess.chainDone = false;
     sess.doneSet = {};
-    sess.hero = { x: 6, y: 0, vy: 0, grounded: true, left: false, right: false, face: 1 };
+    sess.hero = { x: 6, y: 0, vy: 0, grounded: true, left: false, right: false, jump: false, face: 1 };
     sess.hat = null;
     assignKingMoons(sess);
   }
@@ -4028,7 +4028,7 @@ const KINGDOMS = [
   { nm: '沙之国阿炽尼亚', moon: '#4CAF50', sky: ['#FFE6A7', '#F7D794'], ground: '#D9B36C', pk: 'sand', cost: { img: 'cowboy', cn: '西部牛仔装' } },
   { nm: '湖之国德莱西山谷', moon: '#F48FB1', sky: ['#CFEFFF', '#EAF6FF'], ground: '#7EC8B5', pk: 'water', cost: { img: 'chic', cn: '时髦花衬衫' } },
   { nm: '森林国思机姆伽庭', moon: '#42A5F5', sky: ['#D8F3DC', '#B7E4C7'], ground: '#52B788', pk: 'grass', cost: { img: 'mechanic', cn: '机械师外套' } },
-  { nm: '云之国格兰大朦可', moon: '#F5C518', rainbow: true, sky: ['#EAF4FF', '#FFFFFF'], ground: '#C9D6DF', pk: 'cloud', cost: { img: 'builder', cn: '星星安全帽' } },
+  { nm: '云之国格兰大朦可', moon: '#F5C518', rainbow: true, fly: true, sky: ['#EAF4FF', '#FFFFFF'], ground: '#C9D6DF', pk: 'cloud', cost: { img: 'builder', cn: '星星安全帽' } },
   { nm: '遗落国落失岛', moon: '#F5C518', sky: ['#CDEAC0', '#E9F5DB'], ground: '#84A98C', pk: 'wood', cost: { img: 'pirate', cn: '海盗装' } },
   { nm: '都市国纽敦市', moon: '#1A1A1A', sky: ['#D6E0E5', '#ECEFF1'], ground: '#607D8B', pk: 'brick', cost: { img: 'suit', cn: '西装礼帽' } },
   { nm: '雪之国雪利亚', moon: '#FF9800', sky: ['#E8F4FF', '#F5FBFF'], ground: '#DCE9F2', pk: 'snow', cost: { img: 'ski', cn: '滑雪防寒装' } },
@@ -4736,19 +4736,33 @@ function startKingLoop() {
     h.x = Math.max(2, Math.min(92, h.x));
 
     const plats = kingLayout(S).map(function (sl) { return sl.plat; }).filter(Boolean);
-    h.vy -= G;
-    h.y += h.vy;
-    h.grounded = false;
-    if (h.vy <= 0) {
-      if (h.y <= 0) { h.y = 0; h.vy = 0; h.grounded = true; }
-      else {
-        for (let i = 0; i < plats.length; i++) {
-          const p = plats[i];
-          if (h.x >= p.x - 1 && h.x <= p.x + p.w + 1 && h.y <= p.y + 4 && h.y >= p.y - 14) {
-            h.y = p.y; h.vy = 0; h.grounded = true; break;
-          }
+    const landOn = function () {
+      if (h.y <= 0) { h.y = 0; h.vy = 0; h.grounded = true; return; }
+      for (let i = 0; i < plats.length; i++) {
+        const p = plats[i];
+        if (h.x >= p.x - 1 && h.x <= p.x + p.w + 1 && h.y <= p.y + 4 && h.y >= p.y - 14) {
+          h.y = p.y; h.vy = 0; h.grounded = true; break;
         }
       }
+    };
+    if (kd.fly) {
+      /* 云之国：按住跳持续向上飞，松开后缓慢往下飘 */
+      const holding = kingKeys.jump || h.jump;
+      if (holding) {
+        h.vy = Math.min((h.vy || 0) + 0.16, 1.5);
+        h.grounded = false;
+      } else {
+        h.vy = Math.max((h.vy || 0) - 0.05, -0.55);
+      }
+      h.y += h.vy;
+      if (h.y > 200) { h.y = 200; h.vy = Math.min(h.vy, 0); }
+      h.grounded = false;
+      if (h.vy <= 0) landOn();
+    } else {
+      h.vy -= G;
+      h.y += h.vy;
+      h.grounded = false;
+      if (h.vy <= 0) landOn();
     }
     if (h.y < 0) { h.y = 0; h.vy = 0; h.grounded = true; }
 
@@ -4818,7 +4832,12 @@ function kingJump() {
   if (!S || S.mode !== 'king' || S.panel) return;
   const h = S.hero;
   const kd = KINGDOMS[S.kOrder[S.kPos % S.kOrder.length]];
+  if (kd.fly) { h.jump = true; return; }
   if (h.grounded) { h.vy = kd.jump || 13.8; h.grounded = false; }
+}
+function kingReleaseJump() {
+  kingKeys.jump = false;
+  if (S && S.hero) S.hero.jump = false;
 }
 function kingThrow() {
   if (!S || S.mode !== 'king' || S.panel || S.done) return;
@@ -5477,7 +5496,7 @@ document.addEventListener('click', function (e) {
     if (S.n >= S.queue.length) S.done = true;
     render(); return;
   }
-  if (act === 'gquit') { speakStop(); S = null; go('game'); return; }
+  if (act === 'gquit') { speakStop(); kingKeys.l = kingKeys.r = kingKeys.jump = false; S = null; go('game'); return; }
   if (act === 'kmark') {
     if (!S || S.mode !== 'king') return;
     if (S.answering) return;
@@ -5502,7 +5521,8 @@ document.addEventListener('click', function (e) {
     if ((S.kPos + 1) * 9 < S.queue.length) {
       S.kPos++; assignKingMoons(S);
       S.answering = false; S.chainDone = false;
-      S.hero = { x: 6, y: 0, vy: 0, grounded: true, left: false, right: false, face: 1 };
+      S.hero = { x: 6, y: 0, vy: 0, grounded: true, left: false, right: false, jump: false, face: 1 };
+      kingKeys.jump = false;
     } else {
       S.done = true;
     }
@@ -5575,7 +5595,7 @@ document.addEventListener('pointerdown', function (e) {
   const k = b.dataset.kbtn;
   if (k === 'left') S.hero.left = true;
   else if (k === 'right') S.hero.right = true;
-  else if (k === 'jump') kingJump();
+  else if (k === 'jump') { kingKeys.jump = true; kingJump(); }
   else if (k === 'throw') kingThrow();
 });
 ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (ev) {
@@ -5585,18 +5605,20 @@ document.addEventListener('pointerdown', function (e) {
     const k = b.dataset.kbtn;
     if (k === 'left') S.hero.left = false;
     else if (k === 'right') S.hero.right = false;
+    else if (k === 'jump') kingReleaseJump();
   });
 });
 window.addEventListener('keydown', function (e) {
   if (R.v !== 'gplay' || !S || S.mode !== 'king') return;
   if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') { kingKeys.l = true; e.preventDefault(); }
   else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') { kingKeys.r = true; e.preventDefault(); }
-  else if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W' || e.key === ' ') { kingJump(); e.preventDefault(); }
+  else if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W' || e.key === ' ') { kingKeys.jump = true; kingJump(); e.preventDefault(); }
   else if (e.key === 'x' || e.key === 'X' || e.key === 'f' || e.key === 'F') { kingThrow(); e.preventDefault(); }
 });
 window.addEventListener('keyup', function (e) {
   if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') kingKeys.l = false;
   else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') kingKeys.r = false;
+  else if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W' || e.key === ' ') kingReleaseJump();
 });
 
 /* ---------- 启动 ---------- */
