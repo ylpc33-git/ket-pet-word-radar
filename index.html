@@ -3676,7 +3676,7 @@ function save() {
 }
 
 /* ---------- 掌握度 ---------- */
-function lv(id) { return ST.m[id] || 0; }
+function lv(id) { return ST.m[id] == null ? 2 : ST.m[id]; }
 function setLv(id, v) {
   v = Math.max(0, Math.min(4, v));
   ST.m[id] = v; ST.t[id] = Date.now(); save();
