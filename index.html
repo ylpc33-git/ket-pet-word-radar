@@ -3825,6 +3825,15 @@ function playWordAudio(text) {
     wAudio.play().catch(function () {});
   } catch (e) {}
 }
+/* 句子 / 中文兜底：百度翻译 TTS，支持整句与中英文 */
+function playBaiduTts(text, lang) {
+  try {
+    wAudio = wAudio || new Audio();
+    wAudio.src = 'https://fanyi.baidu.com/gettts?lan=' + (lang === 'zh' ? 'zh' : 'en') +
+      '&text=' + encodeURIComponent(text) + '&spd=2&source=web';
+    wAudio.play().catch(function () {});
+  } catch (e) {}
+}
 let ttsHinted = false;
 function ttsUnsupportedToast() {
   if (ttsHinted) return; ttsHinted = true;
@@ -3859,9 +3868,9 @@ function say(text) {
     } catch (e) { toast('朗读失败，换个浏览器试试'); }
     return;
   }
-  /* 没有 Web Speech：英文单词/短语走在线词典音频兜底 */
+  /* 没有 Web Speech：英文单词/短语走在线词典音频兜底，整句走百度 TTS */
   if (looksLikeHeadword(t)) { playWordAudio(t); return; }
-  ttsUnsupportedToast();
+  playBaiduTts(t, 'en');
 }
 let chainTimer = null;
 function speakStop() {
@@ -3928,7 +3937,8 @@ function speakChain(parts, onDone, onPart) {
       playWordAudio(String(p.text));
       chainTimer = setTimeout(next, (p.ms || 1500) + 800);
     } else {
-      chainTimer = setTimeout(next, p.ms || 1200);
+      playBaiduTts(String(p.text), p.lang);
+      chainTimer = setTimeout(next, (p.ms || 1500) + 800);
     }
   };
   next();
@@ -5243,8 +5253,13 @@ function openSheet(id, reveal) {
     '</div></div>';
   if (ST.set.say && !hideEn) {
     const ex = wordEx(w);
-    const parts = [{ text: w.w, lang: 'en', ms: 1500 }];
+    const exZh = w.exZh || enr(w.id).exZh || '';
+    const parts = [
+      { text: w.w, lang: 'en', ms: 1500 },
+      { text: w.cn, lang: 'zh', ms: 1800 }
+    ];
     if (ex) parts.push({ text: ex, lang: 'en', ms: 2400 });
+    if (exZh) parts.push({ text: exZh, lang: 'zh', ms: 2000 });
     speakChain(parts);
   }
 }
