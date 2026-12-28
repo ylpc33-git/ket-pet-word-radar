@@ -3806,8 +3806,32 @@ function speakNow(u) {
   if (tts.speaking || tts.pending) { tts.cancel(); setTimeout(enqueue, 60); }
   else { enqueue(); }
 }
-function canSpeak() {
-  return typeof window.speechSynthesis !== 'undefined' && typeof window.SpeechSynthesisUtterance !== 'undefined';
+/* 探测 Web Speech API：标准与 webkit 前缀都兼容，任一关键件缺失即视为不可用 */
+function webSpeech() {
+  const ss = window.speechSynthesis || window.webkitSpeechSynthesis;
+  const U = window.SpeechSynthesisUtterance || window.webkitSpeechSynthesisUtterance;
+  return (ss && typeof ss.speak === 'function' && typeof U === 'function') ? { ss: ss, U: U } : null;
+}
+function canSpeak() { return !!webSpeech(); }
+/* 在线词典音频兜底：Web Speech 不可用时，给英文单词/短语发音（句子/中文不支持） */
+let wAudio = null;
+function looksLikeHeadword(t) {
+  return /^[A-Za-z][A-Za-z'’ -]*$/.test(t.trim()) && t.trim().split(/\s+/).length <= 3;
+}
+function playWordAudio(text) {
+  try {
+    wAudio = wAudio || new Audio();
+    wAudio.src = 'https://dict.youdao.com/dictvoice?audio=' + encodeURIComponent(text) + '&type=2';
+    wAudio.play().catch(function () {});
+  } catch (e) {}
+}
+let ttsHinted = false;
+function ttsUnsupportedToast() {
+  if (ttsHinted) return; ttsHinted = true;
+  const ua = navigator.userAgent || '';
+  if (/android/i.test(ua)) toast('当前浏览器不支持语音朗读，建议换 Chrome 打开，或安装安卓 APK');
+  else if (/iphone|ipad|ipod/i.test(ua)) toast('当前浏览器不支持朗读，请用 Safari 打开');
+  else toast('当前浏览器不支持朗读，请用 Chrome 或 Safari 打开');
 }
 function say(text) {
   if (!ST.set.say) return;
@@ -3819,24 +3843,31 @@ function say(text) {
       return;
     }
   } catch (e) {}
-  if (!canSpeak()) { toast('这个浏览器不支持朗读，请用 Safari 或 Chrome 打开'); return; }
-  const tts = window.speechSynthesis;
-  try {
-    refreshVoices();
-    const u = new SpeechSynthesisUtterance(t);
-    applyVoice(u, 'en');
-    u.rate = 0.85; u.pitch = 1; u.volume = 1;
-    u.onerror = function (e) {
-      if (e && (e.error === 'interrupted' || e.error === 'canceled')) return;
-      toast('朗读失败：检查音量，或在系统里下载语音');
-    };
-    speakNow(u);
-  } catch (e) { toast('朗读失败，换 Safari 或 Chrome 试试'); }
+  const ws = webSpeech();
+  if (ws) {
+    const tts = ws.ss;
+    try {
+      refreshVoices();
+      const u = new ws.U(t);
+      applyVoice(u, 'en');
+      u.rate = 0.85; u.pitch = 1; u.volume = 1;
+      u.onerror = function (e) {
+        if (e && (e.error === 'interrupted' || e.error === 'canceled')) return;
+        toast('朗读失败：检查音量，或在系统里下载语音');
+      };
+      speakNow(u);
+    } catch (e) { toast('朗读失败，换个浏览器试试'); }
+    return;
+  }
+  /* 没有 Web Speech：英文单词/短语走在线词典音频兜底 */
+  if (looksLikeHeadword(t)) { playWordAudio(t); return; }
+  ttsUnsupportedToast();
 }
 let chainTimer = null;
 function speakStop() {
   if (chainTimer) { clearTimeout(chainTimer); chainTimer = null; }
   try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) {}
+  try { if (wAudio) { wAudio.pause(); wAudio.currentTime = 0; } } catch (e) {}
 }
 /* 踢球声效：低频闷响 + 短促摩擦声（WebAudio 合成，无外部音频文件） */
 let kickAC = null;
@@ -3873,7 +3904,7 @@ function speakChain(parts, onDone, onPart) {
   refreshVoices();
   let i = 0;
   const bridge = window.AndroidTTS && typeof window.AndroidTTS.speak === 'function';
-  const web = canSpeak();
+  const ws = webSpeech();
   const next = function () {
     if (i >= parts.length) { onDone && onDone(); return; }
     const p = parts[i];
@@ -3883,9 +3914,9 @@ function speakChain(parts, onDone, onPart) {
     if (bridge) {
       try { window.AndroidTTS.speak(String(p.text)); } catch (e) {}
       chainTimer = setTimeout(next, p.ms || 1500);
-    } else if (web) {
-      const tts = window.speechSynthesis;
-      const u = new SpeechSynthesisUtterance(String(p.text));
+    } else if (ws) {
+      const tts = ws.ss;
+      const u = new ws.U(String(p.text));
       applyVoice(u, p.lang === 'zh' ? 'zh' : 'en');
       u.rate = 0.85; u.pitch = 1; u.volume = 1;
       let done = false;
@@ -3893,6 +3924,9 @@ function speakChain(parts, onDone, onPart) {
       u.onend = finish; u.onerror = finish;
       speakNow(u);
       chainTimer = setTimeout(finish, (p.ms || 2000) + 1500);
+    } else if (p.lang === 'en' && looksLikeHeadword(String(p.text))) {
+      playWordAudio(String(p.text));
+      chainTimer = setTimeout(next, (p.ms || 1500) + 800);
     } else {
       chainTimer = setTimeout(next, p.ms || 1200);
     }
